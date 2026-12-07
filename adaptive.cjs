@@ -1,4 +1,3 @@
-/* min2phase.js 0.0.4, Copyright (c) 2023 Chen Shuang, used under the MIT option. Upstream https://github.com/cs0x7f/min2phase.js commit 0ba83a6177d816f72af1a45c9015349da597456a. Modified for deterministic work limits and configurable middle-phase search scheduling; see NOTICE. */
 "use strict";
 
 var min2phase = (function() {
@@ -483,7 +482,41 @@ var min2phase = (function() {
 		}
 	}
 
-	function CoordCube() {
+	var DenseTwst, DenseFlip, DenseST, DenseSF, DenseTF, DFlip;
+ function initDense(){
+ const nt=N_TWST_SYM*8,nf=N_FLIP_SYM*8; DFlip=nf;
+ DenseTwst=new Uint16Array(nt*18); DenseFlip=new Uint16Array(nf*18);
+ for(let t=0;t<nt;t++)for(let m=0;m<18;m++)DenseTwst[t*18+m]=TwstMove[(t>>3)*18+Sym8Move[m<<3|t&7]]^(t&7);
+ for(let f=0;f<nf;f++)for(let m=0;m<18;m++)DenseFlip[f*18+m]=FlipMove[(f>>3)*18+Sym8Move[m<<3|f&7]]^(f&7);
+ const expand=(arr,n,max)=>{let a=new Uint8Array(n);for(let i=0;i<n;i++)a[i]=getPruningMax(max,arr,i);return a;};
+ DenseST=expand(SliceTwstPrun,N_TWST_SYM*N_SLICE,SliceTwstPrunMax);
+ DenseSF=expand(SliceFlipPrun,N_FLIP_SYM*N_SLICE,SliceFlipPrunMax);
+ DenseTF=expand(TwstFlipPrun,N_TWST_SYM*N_FLIP,TwstFlipPrunMax);
+ }
+ let TailKey;
+ function canonG1(twst,flip,sl){
+ const ts=twst>>3, sym=twst&7; let raw=FlipS2RF[flip^sym]*495+SliceConj[sl*8+sym];
+ let mask=TwstSelfSym[ts]>>1, j=1;
+ while(mask){if(mask&1){let rp=FlipS2RF[flip^sym^j]*495+SliceConj[sl*8+(sym^j)];if(rp<raw)raw=rp;}j++;mask>>=1;}
+ return ts*2048*495+raw;
+ }
+ function tailGet(k){let v=TailKey[k>>>1];return k&1?v>>>4:v&15;}
+ function tailPut(k,d){let i=k>>>1,b=TailKey[i];if((k&1?b>>>4:b&15)!==15)return false;TailKey[i]=k&1?(b&15)|(d<<4):(b&240)|d;return true;}
+ function initG1Tail(){
+ const c=new CubieCube(),d=new CubieCube(),tm=new Uint16Array(2187*18),fm=new Uint16Array(2048*18);
+ for(let t=0;t<2187;t++){c.setTwst(t);for(let m=0;m<18;m++){CubieCube.CornMult(c,moveCube[m],d);tm[t*18+m]=d.getTwst();}}
+ for(let t=0;t<2048;t++){c.setFlip(t);for(let m=0;m<18;m++){CubieCube.EdgeMult(c,moveCube[m],d);fm[t*18+m]=d.getFlip();}}
+ TailKey=new Uint8Array(Math.ceil(N_TWST_SYM*2048*495/2));TailKey.fill(255);
+ let q=new Uint32Array(1<<25),head=0,tail=1,end=1;let k0=canonG1(TwstR2S[0],FlipR2S[0],0);q[0]=k0;tailPut(k0,0);
+ for(let dep=1;dep<=8;dep++){
+  while(head<end){let k=q[head++],sl=k%495, tf=Math.floor(k/495),t=TwstS2R[tf>>11],f=tf&2047;
+   for(let m=0;m<18;m++){let nk=canonG1(TwstR2S[tm[t*18+m]],FlipR2S[fm[f*18+m]],SliceMove[sl*18+m]);if(tailPut(nk,dep)){if(tail>=q.length)throw Error('tail capacity');q[tail++]=nk;}}
+  }
+  end=tail;
+ }
+ }
+ function g1tail(node){return tailGet(canonG1(node.twst,node.flip,node.slice));}
+  function CoordCube() {
 		this.twst = 0;
 		this.flip = 0;
 		this.slice = 0;
@@ -542,27 +575,20 @@ var min2phase = (function() {
 		}
 		return this.prun <= depth;
 	}
-	CoordCube.prototype.doMovePrun = function(cc, m, isPhase1) {
-		this.slice = SliceMove[cc.slice * N_MOVES + m];
-		this.flip = FlipMove[(cc.flip >> 3) * N_MOVES + Sym8Move[m << 3 | cc.flip & 7]] ^ (cc.flip & 7);
-		this.twst = TwstMove[(cc.twst >> 3) * N_MOVES + Sym8Move[m << 3 | cc.twst & 7]] ^ (cc.twst & 7);
-		this.prun = Math.max(
-			getPruningMax(SliceTwstPrunMax, SliceTwstPrun,
-				(this.twst >> 3) * N_SLICE + SliceConj[this.slice << 3 | this.twst & 7]),
-			getPruningMax(SliceFlipPrunMax, SliceFlipPrun,
-				(this.flip >> 3) * N_SLICE + SliceConj[this.slice << 3 | this.flip & 7]),
-			USE_TWST_FLIP_PRUN ? getPruningMax(TwstFlipPrunMax, TwstFlipPrun,
-				(this.twst >> 3) << 11 | FlipS2RF[this.flip ^ (this.twst & 7)]) : 0);
-		return this.prun;
-	}
-	CoordCube.prototype.doMovePrunConj = function(cc, m) {
-		m = SymMove[3][m];
-		this.flipc = FlipMove[(cc.flipc >> 3) * N_MOVES + Sym8Move[m << 3 | cc.flipc & 7]] ^ (cc.flipc & 7);
-		this.twstc = TwstMove[(cc.twstc >> 3) * N_MOVES + Sym8Move[m << 3 | cc.twstc & 7]] ^ (cc.twstc & 7);
-		return getPruningMax(TwstFlipPrunMax, TwstFlipPrun,
-			(this.twstc >> 3) << 11 | FlipS2RF[this.flipc ^ (this.twstc & 7)]);
-	}
-	Search.prototype.solution = function(facelets, maxDepth, probeMax, probeMin, verbose, firstAxisFilter, lastAxisFilter) {
+	CoordCube.prototype.doMovePrun = function(cc,m,maxl){
+ this.flip=DenseFlip[cc.flip*18+m]; this.twst=DenseTwst[cc.twst*18+m];
+ let h=DenseTF[(this.twst>>3)<<11|FlipS2RF[this.flip^(this.twst&7)]];
+ if(h>maxl)return h;
+ this.slice=SliceMove[cc.slice*18+m];
+ let k=DenseST[(this.twst>>3)*N_SLICE+SliceConj[this.slice<<3|this.twst&7]];
+ if(k>maxl)return k;
+ return this.prun=Math.max(h,k,DenseSF[(this.flip>>3)*N_SLICE+SliceConj[this.slice<<3|this.flip&7]]);
+ }
+  CoordCube.prototype.doMovePrunConj=function(cc,m){
+ m=SymMove[3][m]; this.flipc=DenseFlip[cc.flipc*18+m]; this.twstc=DenseTwst[cc.twstc*18+m];
+ return DenseTF[(this.twstc>>3)<<11|FlipS2RF[this.flipc^(this.twstc&7)]];
+ }
+ Search.prototype.solution = function(facelets, maxDepth, probeMax, probeMin, verbose, firstAxisFilter, lastAxisFilter) {
 		initPrunTables();
 		var check = this.verify(facelets);
 		if (check != 0) {
@@ -769,13 +795,11 @@ var min2phase = (function() {
 		if (prun >= maxDep2) {
 			return prun > maxDep2 ? 2 : 1;
 		}
-		var depth2;
-		for (depth2 = maxDep2 - 1; depth2 >= prun; depth2--) {
+		var depth2; var found=false;
+		for (depth2 = prun; depth2 < maxDep2; depth2++) {
 			var ret = this.phase2(p2edge, p2esym, p2corn, p2csym, p2mid, depth2, this.depth1, 10);
-			if (ret < 0) {
-				break;
-			}
-			depth2 -= ret;
+			if(ret<0) {if(this.workLimit&&this.work>this.workLimit)break;continue;}
+ found=true; depth2-=ret;
 			this.moveSol = [];
 			for (var i = 0; i < this.depth1 + depth2; i++) {
 				this.appendSolMove(this.move[i]);
@@ -784,9 +808,9 @@ var min2phase = (function() {
 				this.appendSolMove(this.preMoves[i]);
 			}
 			this.sol = this.moveSol.length;
-			this.moveSol = this.solutionToString();
+			this.moveSol = this.solutionToString(); break;
 		}
-		if (depth2 != maxDep2 - 1) { //At least one solution has been found.
+		if (found) { //At least one solution has been found.
 			return this.probe >= this.probeMin ? 0 : 1;
 		} else {
 			return 1;
@@ -802,9 +826,7 @@ var min2phase = (function() {
 				this.depth1 -= maxl;
 				var ret = this.initPhase2Pre();
 				this.depth1 += maxl;
-				return ret;
-			} else {
-				return 1;
+				if(ret===0 || maxl===0)return ret;
 			}
 		}
 		for (var axis = 0; axis < 18; axis += 3) {
@@ -818,7 +840,7 @@ var min2phase = (function() {
 					continue;
 				}
 
-				var prun = this.nodeUD[maxl].doMovePrun(node, m, true);
+				var prun = this.nodeUD[maxl].doMovePrun(node, m, maxl);
 				if (prun > maxl) {
 					break;
 				} else if (prun == maxl) {
@@ -833,6 +855,7 @@ var min2phase = (function() {
 						continue;
 					}
 				}
+				if(maxl<=9&&g1tail(this.nodeUD[maxl])>=maxl)continue;
 				this.move[this.depth1 - maxl] = m;
 				this.valid1 = Math.min(this.valid1, this.depth1 - maxl);
 				var ret = this.phase1(this.nodeUD[maxl], maxl - 1, axis);
@@ -1393,7 +1416,7 @@ var min2phase = (function() {
 		fromScramble: fromScramble,
 		initFull: function() {
 			PARTIAL_INIT_LEVEL = 0;
-			initPrunTables();
+			initPrunTables(); initDense(); initG1Tail();
 		},
 		INVERSE_SOLUTION: INVERSE_SOLUTION
 	}

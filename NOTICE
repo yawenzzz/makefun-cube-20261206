@@ -32,7 +32,7 @@ THE SOFTWARE.
 
 min2phase.js 0.0.4, Chen Shuang (MIT option), upstream commit 0ba83a6177d816f72af1a45c9015349da597456a
 https://github.com/cs0x7f/min2phase.js
-Modifications in adaptive.cjs: deterministic work limits, configurable middle phase lengths and premove budgets, and axis scheduling.
+Modifications in adaptive.cjs: deterministic work limits, configurable middle phase lengths and premove budgets, and axis scheduling; additional compact lookup tables, phase-one subgroup reverse BFS and symmetry-canonical pruning.
 
 Copyright (c) 2023 Chen Shuang
 

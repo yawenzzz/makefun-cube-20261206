@@ -1,5 +1,6 @@
 import {mkdirSync,readdirSync,readFileSync,writeFileSync} from 'node:fs';
-import {join} from 'node:path';import min2 from './adaptive.cjs';import {solve as fallback} from './twophase.mjs';import {Cube,parseMoves,moveName} from './cube.mjs';
+import {join} from 'node:path';
+import {initTables,solve} from './twophase.mjs';import min2 from './adaptive.cjs';import {Cube,parseMoves,moveName} from './cube.mjs';
 const I=process.env.MAKEFUN_INPUT_DIR??'/input',O=process.env.MAKEFUN_OUTPUT_DIR??'/output';
 min2.initFull();
 let states=readdirSync(I).sort().map(id=>{let s=readFileSync(join(I,id,'cube.txt'),'utf8').trim();return {id,s,c:Cube.fromFacelets(s),best:null,work:0};});
@@ -16,8 +17,8 @@ function run(x,options,limit,probes,improve){
  const a=parseMoves(r);
  if(a&&(!x.best||a.length<x.best.length)&&x.c.clone().apply(a).isSolved())x.best=a;
 }
-for(let x of states){run(x,{},1200000,8000,true);if(!x.best)run(x,{},4000000,100000,false);if(!x.best){const a=fallback(x.c,{maxLength:22,first:true,nodes:1500000}).moves;if(a&&x.c.clone().apply(a).isSolved())x.best=a;else throw Error('No valid initial solution');}}
-const sorted=()=>states.slice().sort((a,b)=>b.best.length-a.best.length||a.work-b.work||(a.id<b.id?-1:a.id>b.id?1:0));
+for(let x of states){run(x,{},1200000,8000,true);if(!x.best)run(x,{},4000000,100000,false);if(!x.best){initTables();const f=solve(x.c,{maxLength:22,first:true}).moves;if(!f||!x.c.clone().apply(f).isSolved())throw Error('No valid initial solution');x.best=f;}}
+const sorted=()=>states.slice().sort((a,b)=>b.best.length-a.best.length||a.work-b.work||a.id.localeCompare(b.id));
 for(let x of sorted())if(x.best.length>16)run(x,{},6000000,100000,false);
 for(let x of sorted())if(x.best.length>17)run(x,{minP1:5,allowOpposite:true,maxPre:8},3500000,100000,false);
 for(let x of sorted())if(x.best.length>17)run(x,{minP1:6,axisStart:3,maxPre:9},3500000,100000,false);
